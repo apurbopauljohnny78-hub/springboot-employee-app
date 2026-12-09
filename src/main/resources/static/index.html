@@ -1,0 +1,332 @@
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Employee Management System</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            margin: 0;
+            color: #1e293b;
+        }
+
+        header {
+            background: #1e3a5f;
+            color: white;
+            padding: 25px;
+            text-align: center;
+        }
+
+        .container {
+            max-width: 1100px;
+            margin: 30px auto;
+            padding: 20px;
+        }
+
+        .card {
+            background: white;
+            padding: 25px;
+            margin-bottom: 25px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px #00000015;
+        }
+
+        input {
+            padding: 12px;
+            margin: 5px;
+            border: 1px solid #cbd5e1;
+            border-radius: 5px;
+        }
+
+        button {
+            padding: 12px 20px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        button:hover {
+            opacity: 0.85;
+        }
+
+        .delete-btn {
+            background: #dc2626;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 14px;
+            text-align: left;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        th {
+            background: #1e3a5f;
+            color: white;
+        }
+
+        #health {
+            font-weight: bold;
+        }
+
+        footer {
+            text-align: center;
+            padding: 20px;
+            color: #64748b;
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <h1>Employee Management System</h1>
+    <p>Spring Boot | GitHub Actions | AWS EC2</p>
+</header>
+
+<div class="container">
+
+    <div class="card">
+        <h2>Application Health</h2>
+        <p>Status: <span id="health">Checking...</span></p>
+        <p>Total Employees: <strong id="count">0</strong></p>
+    </div>
+
+    <div class="card">
+
+        <h2>Add New Employee</h2>
+
+        <form id="employeeForm">
+
+            <input type="text" id="name"
+                   placeholder="Employee Name" required>
+
+            <input type="text" id="department"
+                   placeholder="Department" required>
+
+            <input type="text" id="designation"
+                   placeholder="Designation" required>
+
+            <button type="submit">Add Employee</button>
+
+        </form>
+
+    </div>
+
+    <div class="card">
+
+        <h2>Employee Directory</h2>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Name</th>
+                    <th>Department</th>
+                    <th>Designation</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+
+            <tbody id="employeeTable"></tbody>
+
+        </table>
+
+    </div>
+
+</div>
+
+<footer>
+    Employee Management Application | Version 1.0.0
+</footer>
+
+<script>
+
+    const API = "api/employees";
+
+    // Retrieve all employees
+    async function loadEmployees() {
+
+        try {
+
+            const response = await fetch(API);
+
+            if (!response.ok) {
+                throw new Error("Unable to retrieve employees");
+            }
+
+            const employees = await response.json();
+
+            const table = document.getElementById("employeeTable");
+
+            table.replaceChildren();
+
+            document.getElementById("count").textContent =
+                employees.length;
+
+            employees.forEach(employee => {
+
+                const row = document.createElement("tr");
+
+                [
+                    employee.id,
+                    employee.name,
+                    employee.department,
+                    employee.designation
+                ].forEach(value => {
+
+                    const cell = document.createElement("td");
+
+                    cell.textContent = value;
+
+                    row.appendChild(cell);
+                });
+
+                const actionCell = document.createElement("td");
+
+                const deleteButton = document.createElement("button");
+
+                deleteButton.textContent = "Delete";
+                deleteButton.className = "delete-btn";
+
+                deleteButton.addEventListener("click", () => {
+                    deleteEmployee(employee.id);
+                });
+
+                actionCell.appendChild(deleteButton);
+
+                row.appendChild(actionCell);
+
+                table.appendChild(row);
+
+            });
+
+        } catch (error) {
+
+            console.error(error);
+            alert("Failed to load employees.");
+
+        }
+    }
+
+    // Add an employee
+    document.getElementById("employeeForm")
+        .addEventListener("submit", async function(event) {
+
+            event.preventDefault();
+
+            const employee = {
+
+                name: document.getElementById("name").value,
+
+                department:
+                    document.getElementById("department").value,
+
+                designation:
+                    document.getElementById("designation").value
+            };
+
+            try {
+
+                const response = await fetch(API, {
+
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+
+                    body: JSON.stringify(employee)
+
+                });
+
+                if (!response.ok) {
+                    throw new Error("Employee creation failed");
+                }
+
+                this.reset();
+
+                await loadEmployees();
+
+            } catch (error) {
+
+                console.error(error);
+                alert("Failed to add employee.");
+
+            }
+        });
+
+    // Delete an employee
+    async function deleteEmployee(id) {
+
+        if (!confirm("Delete this employee?")) {
+            return;
+        }
+
+        try {
+
+            const response = await fetch(`${API}/${id}`, {
+                method: "DELETE"
+            });
+
+            if (!response.ok) {
+                throw new Error("Employee deletion failed");
+            }
+
+            await loadEmployees();
+
+        } catch (error) {
+
+            console.error(error);
+            alert("Failed to delete employee.");
+
+        }
+    }
+
+    // Application health check
+    async function checkHealth() {
+
+        const health = document.getElementById("health");
+
+        try {
+
+            const response = await fetch("actuator/health");
+
+            if (!response.ok) {
+                throw new Error("Health check failed");
+            }
+
+            const data = await response.json();
+
+            health.textContent = data.status;
+
+            health.style.color =
+                data.status === "UP" ? "green" : "red";
+
+        } catch (error) {
+
+            health.textContent = "UNAVAILABLE";
+            health.style.color = "red";
+
+        }
+    }
+
+    loadEmployees();
+    checkHealth();
+
+</script>
+
+</body>
+</html>

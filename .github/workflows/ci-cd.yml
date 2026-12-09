@@ -1,0 +1,85 @@
+
+name: Employee Management CI-CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+
+  build-and-scan:
+
+    name: Build, Test and Security Scan
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      # Stage 1: Git Checkout
+      - name: Git Checkout
+        uses: actions/checkout@v5
+
+      # Stage 2: Java Environment Setup
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # Stage 3: Verify Environment
+      - name: Verify Java and Maven
+        run: |
+          java -version
+          mvn -version
+
+      # Stage 4: Initialize CodeQL
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          queries: security-extended
+
+      # Stage 5: Compile Source Code
+      - name: Maven Compile
+        run: mvn clean compile
+
+      # Stage 6: Execute Unit Tests
+      - name: JUnit Testing
+        run: mvn test
+
+      # Stage 7: CodeQL Security Analysis
+      - name: CodeQL Security Analysis
+        uses: github/codeql-action/analyze@v4
+
+      # Stage 8: Generate WAR Artifact
+      - name: Generate WAR Artifact
+        run: mvn package -DskipTests
+
+      # Stage 9: Verify Artifact
+      - name: Verify WAR Artifact
+        run: |
+          ls -lh target/
+          test -s target/employee-app.war
+
+      # Stage 10: Upload WAR Artifact
+      - name: Upload WAR Artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: employee-app
+          path: target/employee-app.war
+          if-no-files-found: error
+          retention-days: 7
