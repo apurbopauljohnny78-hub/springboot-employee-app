@@ -48,5 +48,20 @@ jobs:
           test -n "$S3_BUCKET"
           test -n "$SSM_DOCUMENT"
 
+      - name: Test S3 Artifact Upload
+        env:
+          S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
+        run: |
+          echo "GitHub Actions S3 connectivity successful" > connectivity-test.txt
+
+          aws s3 cp connectivity-test.txt \
+            "s3://${S3_BUCKET}/releases/connectivity-test.txt"
+
+          echo "S3 upload successful"
+
       - name: Connectivity Test Completed
-        run: echo "AWS authentication successful"
+        run: |
+          echo "AWS authentication successful"
+          echo "AWS S3 artifact upload successful"
+          echo "All connectivity tests completed"
+
