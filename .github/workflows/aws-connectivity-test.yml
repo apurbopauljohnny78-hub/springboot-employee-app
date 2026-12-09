@@ -1,0 +1,52 @@
+
+name: AWS Connectivity Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  aws-connectivity-test:
+
+    name: Verify AWS Authentication
+
+    if: github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Verify AWS CLI
+        run: aws --version
+
+      - name: Verify AWS IAM Authentication
+        run: aws sts get-caller-identity
+
+      - name: Verify AWS Configuration
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          EC2_INSTANCE_ID: ${{ vars.AWS_EC2_INSTANCE_ID }}
+          S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
+          SSM_DOCUMENT: ${{ vars.AWS_SSM_DOCUMENT }}
+        run: |
+          echo "AWS Region: $AWS_REGION"
+          echo "EC2 Instance: $EC2_INSTANCE_ID"
+          echo "S3 Bucket: $S3_BUCKET"
+          echo "SSM Document: $SSM_DOCUMENT"
+
+          test -n "$AWS_REGION"
+          test -n "$EC2_INSTANCE_ID"
+          test -n "$S3_BUCKET"
+          test -n "$SSM_DOCUMENT"
+
+      - name: Connectivity Test Completed
+        run: echo "AWS authentication successful"
