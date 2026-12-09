@@ -14,10 +14,12 @@ on:
 
 permissions:
   contents: read
-  security-events: write
-  actions: read
 
 jobs:
+
+  # ==========================================
+  # JOB 1: CONTINUOUS INTEGRATION
+  # ==========================================
 
   build-and-scan:
 
@@ -25,13 +27,20 @@ jobs:
 
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+
     steps:
 
       # Stage 1: Git Checkout
+
       - name: Git Checkout
         uses: actions/checkout@v5
 
       # Stage 2: Java Environment Setup
+
       - name: Setup Java 21
         uses: actions/setup-java@v5
         with:
@@ -40,12 +49,14 @@ jobs:
           cache: maven
 
       # Stage 3: Verify Environment
+
       - name: Verify Java and Maven
         run: |
           java -version
           mvn -version
 
       # Stage 4: Initialize CodeQL
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
@@ -54,28 +65,34 @@ jobs:
           queries: security-extended
 
       # Stage 5: Compile Source Code
+
       - name: Maven Compile
         run: mvn clean compile
 
       # Stage 6: Execute Unit Tests
+
       - name: JUnit Testing
         run: mvn test
 
       # Stage 7: CodeQL Security Analysis
+
       - name: CodeQL Security Analysis
         uses: github/codeql-action/analyze@v4
 
       # Stage 8: Generate WAR Artifact
+
       - name: Generate WAR Artifact
         run: mvn package -DskipTests
 
       # Stage 9: Verify Artifact
+
       - name: Verify WAR Artifact
         run: |
           ls -lh target/
           test -s target/employee-app.war
 
       # Stage 10: Upload WAR Artifact
+
       - name: Upload WAR Artifact
         uses: actions/upload-artifact@v5
         with:
@@ -83,3 +100,207 @@ jobs:
           path: target/employee-app.war
           if-no-files-found: error
           retention-days: 7
+
+  # ==========================================
+  # JOB 2: CONTINUOUS DEPLOYMENT
+  # ==========================================
+
+  deploy-to-aws:
+
+    name: Deploy Application to AWS EC2
+
+    needs: build-and-scan
+
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 30
+
+    concurrency:
+      group: employee-app-aws-deployment
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      EC2_INSTANCE_ID: ${{ vars.AWS_EC2_INSTANCE_ID }}
+      S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
+      SSM_DOCUMENT: ${{ vars.AWS_SSM_DOCUMENT }}
+      AWS_PAGER: ""
+
+    steps:
+
+      # Stage 11: Download WAR Artifact
+
+      - name: Download WAR Artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: employee-app
+          path: deployment
+
+      # Stage 12: Configure AWS Credentials
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # Stage 13: Verify AWS Authentication
+
+      - name: Verify AWS Authentication
+        run: |
+          set -euo pipefail
+
+          aws sts get-caller-identity
+
+          test -n "$AWS_REGION"
+          test -n "$EC2_INSTANCE_ID"
+          test -n "$S3_BUCKET"
+          test -n "$SSM_DOCUMENT"
+
+          test -s deployment/employee-app.war
+
+          ls -lh deployment/
+
+      # Stage 14: Upload WAR to AWS S3
+
+      - name: Upload WAR to AWS S3
+        run: |
+          set -euo pipefail
+
+          echo "Uploading WAR artifact to AWS S3"
+
+          aws s3 cp \
+            deployment/employee-app.war \
+            "s3://${S3_BUCKET}/releases/employee-app.war" \
+            --region "$AWS_REGION"
+
+          echo "WAR artifact uploaded successfully"
+
+      # Stage 15: Trigger AWS SSM Deployment
+
+      - name: Trigger AWS SSM Deployment
+        id: ssm-deployment
+        run: |
+          set -euo pipefail
+
+          echo "Starting AWS SSM deployment"
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "$SSM_DOCUMENT" \
+            --document-version '$DEFAULT' \
+            --comment "GitHub Actions deployment ${GITHUB_RUN_ID}" \
+            --timeout-seconds 120 \
+            --region "$AWS_REGION" \
+            --query "Command.CommandId" \
+            --output text)
+
+          test -n "$COMMAND_ID"
+          test "$COMMAND_ID" != "None"
+
+          echo "SSM Command ID: $COMMAND_ID"
+
+          echo "command_id=$COMMAND_ID" >> "$GITHUB_OUTPUT"
+
+      # Stage 16: Monitor Deployment Status
+
+      - name: Monitor Deployment Status
+        env:
+          COMMAND_ID: ${{ steps.ssm-deployment.outputs.command_id }}
+        run: |
+          set -euo pipefail
+
+          echo "Monitoring deployment: $COMMAND_ID"
+
+          for attempt in $(seq 1 120); do
+
+            if STATUS=$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --region "$AWS_REGION" \
+              --query "Status" \
+              --output text 2>ssm-error.log); then
+
+              echo "Attempt $attempt: $STATUS"
+
+              case "$STATUS" in
+
+                Success)
+                  echo "SSM deployment successful"
+                  exit 0
+                  ;;
+
+                Failed|Cancelled|TimedOut|Cancelling)
+                  echo "ERROR: Deployment status: $STATUS"
+                  exit 1
+                  ;;
+
+                Pending|InProgress|Delayed)
+                  sleep 10
+                  ;;
+
+                *)
+                  echo "ERROR: Unexpected status: $STATUS"
+                  exit 1
+                  ;;
+
+              esac
+
+            else
+
+              if grep -q "InvocationDoesNotExist" ssm-error.log; then
+                echo "Waiting for SSM command invocation"
+                sleep 10
+              else
+                cat ssm-error.log
+                exit 1
+              fi
+
+            fi
+
+          done
+
+          echo "ERROR: Deployment monitoring timed out"
+          exit 1
+
+      # Stage 17: Verify Deployment Result
+
+      - name: Verify Deployment Result
+        if: always() && steps.ssm-deployment.outputs.command_id != ''
+        env:
+          COMMAND_ID: ${{ steps.ssm-deployment.outputs.command_id }}
+        run: |
+          set -euo pipefail
+
+          echo "=========================================="
+          echo "AWS SSM DEPLOYMENT OUTPUT"
+          echo "=========================================="
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --region "$AWS_REGION" \
+            --query "{Status:Status,ResponseCode:ResponseCode,Output:StandardOutputContent,Errors:StandardErrorContent}" \
+            --output json
+
+          STATUS=$(aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --region "$AWS_REGION" \
+            --query "Status" \
+            --output text)
+
+          if [[ "$STATUS" != "Success" ]]; then
+            echo "DEPLOYMENT FAILED: $STATUS"
+            exit 1
+          fi
+
+          echo "=========================================="
+          echo "APPLICATION DEPLOYMENT SUCCESSFUL"
+          echo "=========================================="
